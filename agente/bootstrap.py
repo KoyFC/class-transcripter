@@ -60,10 +60,10 @@ def acceleration_status(log=print):
 
 
 def install_openvino_pack(log=print, include_model=True):
-    """Download the OpenVINO runtime and model for Intel GPUs (the acceleration pack)."""
+    """Download the OpenVINO runtime and model for Intel GPUs; returns a message when the model needs a manual step."""
     from pathlib import Path
     from infrastructure.openvino_runtime import install_acceleration_pack
-    install_acceleration_pack(Path(RUTA_DATOS) / "openvino", cargar()["ajustes"], log, include_model)
+    return install_acceleration_pack(Path(RUTA_DATOS) / "openvino", cargar()["ajustes"], log, include_model)
 
 
 def build_motor(log=print, repository=None):

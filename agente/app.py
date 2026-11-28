@@ -526,15 +526,15 @@ class DialogoAjustes(tk.Toplevel):
                                    "Puede tardar un rato. ¿Continuar?", parent=self):
             return
         self.btn_accel.configure(state="disabled")
-        self.var_accel.set("Descargando… puede tardar unos minutos. Puedes cerrar Ajustes; la descarga sigue.")
+        self.var_accel.set("Descargando… puede tardar unos minutos. Puedes cerrar Ajustes; la descarga sigue (el progreso se ve en este texto).")
         cola = self.cola_accel
 
         def trabajo():
             try:
-                install_openvino_pack(lambda mensaje: cola.put(("log", mensaje)))
-                cola.put(("done", None))
+                nota = install_openvino_pack(lambda mensaje: cola.put(("log", mensaje)))
+                cola.put(("done", (None, nota)))
             except Exception as error:
-                cola.put(("done", str(error)))
+                cola.put(("done", (str(error), None)))
         threading.Thread(target=trabajo, daemon=True).start()
 
     def _sondear_aceleracion(self):
@@ -548,15 +548,19 @@ class DialogoAjustes(tk.Toplevel):
                     self.btn_accel = ttk.Button(self.zona_accel, text="Activar aceleración Intel",
                                                 command=self._instalar_aceleracion)
                     self.btn_accel.pack(anchor="w", pady=(0, 10))
-            elif tipo == "log" and self.btn_accel is not None and dato and "%" not in dato:
-                self.var_accel.set(dato)
+            elif tipo == "log" and self.btn_accel is not None and dato:
+                self.var_accel.set(dato)  # includes the «NN %» progress lines of the downloads
             elif tipo == "done" and self.btn_accel is not None:
-                if dato is None:
-                    self.var_accel.set(install_done_text(self._dispositivo_elegido()))
+                error, nota = dato
+                if error:
+                    self.var_accel.set(f"No se pudo instalar: {error}")
+                    self.btn_accel.configure(state="normal")
+                elif nota:
+                    self.var_accel.set(nota)  # installed, but the chosen model needs a manual step: not "Listo"
                     self.btn_accel.pack_forget()
                 else:
-                    self.var_accel.set(f"No se pudo instalar: {dato}")
-                    self.btn_accel.configure(state="normal")
+                    self.var_accel.set(install_done_text(self._dispositivo_elegido()))
+                    self.btn_accel.pack_forget()
         self._accel_job = self.after(200, self._sondear_aceleracion)
 
     def _guardar(self):
@@ -655,9 +659,12 @@ def main():
     if "--instalar-openvino" in args:
         from bootstrap import install_openvino_pack
         try:
-            install_openvino_pack(include_model="--sin-modelo" not in args)
+            note = install_openvino_pack(include_model="--sin-modelo" not in args)
         except Exception as error:
             print(f"No se pudo instalar OpenVINO: {error}")
+            sys.exit(1)
+        if note:
+            print(f"Instalación incompleta: {note}")
             sys.exit(1)
         return
     if "--comprobar-openvino" in args:

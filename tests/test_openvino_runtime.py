@@ -192,6 +192,16 @@ class InstallPackTests(unittest.TestCase):
         self.runtime.assert_called_once()
         self.model.assert_called_once()
 
+    def test_manual_model_is_reported_instead_of_a_complete_install(self):
+        self.model.return_value = False
+        note = install_acceleration_pack(self.directory, {"modelo_whisper": "small"}, Mock(), True, self.runtime, self.model)
+        self.runtime.assert_called_once()
+        self.assertIn("«small»", note)
+        self.assertIn("whisper-small-int8-ov", note)
+
+    def test_complete_install_returns_no_note(self):
+        self.assertIsNone(install_acceleration_pack(self.directory, {}, Mock(), True, self.runtime, self.model))
+
     def test_model_can_be_skipped(self):
         install_acceleration_pack(self.directory, {}, Mock(), False, self.runtime, self.model)
         self.runtime.assert_called_once()

@@ -180,7 +180,11 @@ def _require_free_space(directory, include_model):
 
 def install_acceleration_pack(directory, settings, log=print, include_model=True,
                               runtime_downloader=download_runtime, model_downloader=None):
-    """Download the runtime (unless pip provides it) and the model, one installation at a time."""
+    """Download the runtime (unless pip provides it) and the model, one installation at a time.
+
+    Returns None when everything requested is in place, or a message when the engine was installed but the
+    selected model must be placed by hand (so the caller never reports a complete installation).
+    """
     directory = Path(directory)
     with try_file_lock(str(directory / LOCK)) as acquired:
         if not acquired:
@@ -191,7 +195,11 @@ def install_acceleration_pack(directory, settings, log=print, include_model=True
         if include_model:
             if model_downloader is None:
                 from .openvino_models import download_openvino_model as model_downloader
-            model_downloader(directory, settings, log)
+            if not model_downloader(directory, settings, log):
+                model = (settings or {}).get("modelo_whisper", "auto")
+                return (f"El motor de OpenVINO está instalado, pero con el modelo «{model}» hay que colocar "
+                        f"whisper-{model}-int8-ov en {directory} a mano (ver README).")
+    return None
 
 
 def probe_runtime(directory):
