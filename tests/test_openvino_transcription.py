@@ -9,9 +9,23 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agente"))
 
-from infrastructure.openvino_models import MODEL_DIRECTORY, REPO, REVISION, download_openvino_model
+from hashlib import sha256
+
+from infrastructure import openvino_models
+from infrastructure.openvino_models import (MODEL_DIRECTORY, REPO, REVISION, VERIFIED, ProgressReporter,
+                                           directory_size, download_openvino_model, model_complete, verify_model)
 from infrastructure.openvino_whisper import OpenVinoWhisper
 from infrastructure.transcription import LocalTranscriber
+
+
+FAKE_CONTENT = {"config.json": b"{}", "openvino_encoder_model.xml": b"<xml/>", "openvino_decoder_model.bin": b"weights"}
+FAKE_FILES = tuple((name, len(data), sha256(data).hexdigest()) for name, data in FAKE_CONTENT.items())
+
+
+def write_fake_model(path):
+    path.mkdir(parents=True, exist_ok=True)
+    for name, data in FAKE_CONTENT.items():
+        (path / name).write_bytes(data)
 
 
 def chunk(start, end, text):
@@ -22,12 +36,12 @@ class FakeModelDirectory:
     def __init__(self, test):
         self.root = Path(test.enterContext(TemporaryDirectory()))
         self.model = self.root / "whisper-large-v3-int8-ov"
-        self.model.mkdir()
-        (self.model / "openvino_encoder_model.xml").touch()
+        write_fake_model(self.model)
 
 
 class OpenVinoBackendTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.object(openvino_models, "MODEL_FILES", FAKE_FILES))
         self.files = FakeModelDirectory(self)
         self.pipeline = Mock()
         self.pipeline.get_generation_config.return_value = Mock()
@@ -50,6 +64,19 @@ class OpenVinoBackendTests(unittest.TestCase):
         backend = OpenVinoWhisper(self.files.root, {"modelo_whisper": "small"}, self.log)
         with self.assertRaisesRegex(RuntimeError, "--descargar-modelo-openvino"):
             backend.cargar()
+
+    def test_incomplete_model_is_not_ready(self):
+        (self.files.model / "openvino_decoder_model.bin").unlink()
+        with self.assertRaisesRegex(RuntimeError, "completo"):
+            self.backend.cargar()
+        self.assertFalse(self.backend.ready())
+
+    def test_model_with_a_wrong_size_is_not_ready(self):
+        (self.files.model / "config.json").write_bytes(b"{} extra")
+        self.assertFalse(self.backend.ready())
+
+    def test_complete_model_is_ready(self):
+        self.assertTrue(self.backend.ready())
 
     def test_missing_package_is_reported(self):
         with patch.object(OpenVinoWhisper, "installed", return_value=False):
@@ -79,6 +106,16 @@ class OpenVinoBackendTests(unittest.TestCase):
         self.pipeline.generate.reset_mock()
         self.assertEqual(self.backend.transcribir(np.zeros(16000, dtype=np.float32), 0), [])
         self.pipeline.generate.assert_not_called()
+
+
+class OpenVinoRuntimeProblemTests(unittest.TestCase):
+    def test_runtime_problem_is_reported_instead_of_a_missing_package(self):
+        self.enterContext(patch.object(openvino_models, "MODEL_FILES", FAKE_FILES))
+        files = FakeModelDirectory(self)
+        backend = OpenVinoWhisper(files.root, {}, Mock(), Mock())
+        with patch("infrastructure.openvino_whisper.activate_runtime", return_value="numpy no compatible"):
+            with self.assertRaisesRegex(RuntimeError, "numpy no compatible"):
+                backend.cargar()
 
 
 class OpenVinoSelectionTests(unittest.TestCase):
@@ -135,25 +172,76 @@ class OpenVinoSelectionTests(unittest.TestCase):
 
 
 class OpenVinoDownloadTests(unittest.TestCase):
-    def test_download_is_pinned_and_skipped_when_present(self):
-        with TemporaryDirectory() as directory:
-            downloader = Mock()
-            download_openvino_model(directory, {}, Mock(), downloader)
-            downloader.assert_called_once_with(repo_id=REPO, revision=REVISION,
-                                               local_dir=str(Path(directory) / MODEL_DIRECTORY))
-            target = Path(directory) / MODEL_DIRECTORY
-            target.mkdir()
-            (target / "openvino_encoder_model.xml").touch()
-            downloader.reset_mock()
-            download_openvino_model(directory, {}, Mock(), downloader)
-            downloader.assert_not_called()
+    def setUp(self):
+        self.enterContext(patch.object(openvino_models, "MODEL_FILES", FAKE_FILES))
+        self.directory = Path(self.enterContext(TemporaryDirectory()))
+        self.target = self.directory / MODEL_DIRECTORY
+        self.log = Mock()
 
-    def test_other_models_are_placed_by_hand(self):
-        log = Mock()
-        downloader = Mock()
-        download_openvino_model("unused", {"modelo_whisper": "small"}, log, downloader)
+    def downloader(self, **kwargs):
+        write_fake_model(Path(kwargs["local_dir"]))
+
+    def test_download_is_pinned_verified_and_skipped_when_present(self):
+        downloader = Mock(side_effect=self.downloader)
+        self.assertTrue(download_openvino_model(self.directory, {}, self.log, downloader))
+        downloader.assert_called_once_with(repo_id=REPO, revision=REVISION, local_dir=str(self.target))
+        self.assertEqual((self.target / VERIFIED).read_text(encoding="utf-8"), REVISION)
+        downloader.reset_mock()
+        self.assertTrue(download_openvino_model(self.directory, {}, self.log, downloader))
         downloader.assert_not_called()
-        self.assertIn("whisper-small-int8-ov", log.call_args.args[0])
+        self.assertIn("Ya está", self.log.call_args.args[0])
+
+    def test_partial_model_is_fetched_again(self):
+        write_fake_model(self.target)
+        (self.target / "openvino_decoder_model.bin").unlink()
+        downloader = Mock(side_effect=self.downloader)
+        download_openvino_model(self.directory, {}, self.log, downloader)
+        downloader.assert_called_once()
+        self.assertTrue(model_complete(self.target))
+
+    def test_complete_but_unverified_model_is_checked_without_downloading(self):
+        write_fake_model(self.target)
+        downloader = Mock()
+        self.assertTrue(download_openvino_model(self.directory, {}, self.log, downloader))
+        downloader.assert_not_called()
+        self.assertTrue((self.target / VERIFIED).is_file())
+
+    def test_corrupt_file_is_deleted_and_reported(self):
+        write_fake_model(self.target)
+        (self.target / "config.json").write_bytes(b"XX")  # right size, wrong content
+        with self.assertRaisesRegex(RuntimeError, "Descarga corrupta: config.json"):
+            verify_model(self.target)
+        self.assertFalse((self.target / "config.json").exists())
+        self.assertFalse((self.target / VERIFIED).exists())
+        self.assertFalse(model_complete(self.target))
+
+    def test_corrupt_download_is_not_marked_as_verified(self):
+        def corrupt(**kwargs):
+            write_fake_model(Path(kwargs["local_dir"]))
+            (Path(kwargs["local_dir"]) / "config.json").write_bytes(b"XX")
+        with self.assertRaisesRegex(RuntimeError, "Descarga corrupta"):
+            download_openvino_model(self.directory, {}, self.log, corrupt)
+        self.assertFalse((self.target / VERIFIED).exists())
+
+    def test_other_models_are_placed_by_hand_and_reported_as_such(self):
+        downloader = Mock()
+        self.assertFalse(download_openvino_model("unused", {"modelo_whisper": "small"}, self.log, downloader))
+        downloader.assert_not_called()
+        self.assertIn("whisper-small-int8-ov", self.log.call_args.args[0])
+
+    def test_progress_is_reported_in_steps_and_never_reaches_100_early(self):
+        reporter = ProgressReporter(1000, self.log, "el modelo")
+        for received in (10, 40, 49, 52, 900, 1000, 1000):
+            reporter.update(received)
+        self.assertEqual([call.args[0] for call in self.log.call_args_list],
+                         [f"Descargando el modelo: {percent} %" for percent in (5, 90, 95)])
+        self.assertEqual(reporter.reported, 95)
+
+    def test_directory_size_counts_partial_files_too(self):
+        (self.directory / ".cache").mkdir()
+        (self.directory / ".cache" / "x.incomplete").write_bytes(b"12345")
+        (self.directory / "a").write_bytes(b"123")
+        self.assertEqual(directory_size(self.directory), 8)
 
 
 if __name__ == "__main__":

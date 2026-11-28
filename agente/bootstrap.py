@@ -44,6 +44,28 @@ def download_openvino_model(log=print):
     download(Path(RUTA_DATOS) / "openvino", cargar()["ajustes"], log)
 
 
+def acceleration_status(log=print):
+    """Detect GPU vendors and installed engines without loading any GPU runtime."""
+    from pathlib import Path
+    from acceleration_advice import AccelerationStatus
+    from infrastructure.gpu_detection import detect_gpu_vendors
+    from infrastructure.openvino_runtime import install_running, pack_available
+    from infrastructure.openvino_whisper import OpenVinoWhisper
+    from infrastructure.vulkan_whisper import VulkanWhisper
+    settings = cargar()["ajustes"]
+    data = Path(RUTA_DATOS)
+    return AccelerationStatus(detect_gpu_vendors(), OpenVinoWhisper(data / "openvino", settings, log).ready(),
+                              VulkanWhisper(data / "vulkan", settings, log).installed(),
+                              pack_available(), install_running(data / "openvino"))
+
+
+def install_openvino_pack(log=print, include_model=True):
+    """Download the OpenVINO runtime and model for Intel GPUs; returns a message when the model needs a manual step."""
+    from pathlib import Path
+    from infrastructure.openvino_runtime import install_acceleration_pack
+    return install_acceleration_pack(Path(RUTA_DATOS) / "openvino", cargar()["ajustes"], log, include_model)
+
+
 def build_motor(log=print, repository=None):
     from application.recording import RecordingEngine
     from infrastructure.recording_files import write_status, open_wave
