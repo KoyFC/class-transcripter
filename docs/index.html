@@ -20,6 +20,7 @@
 }
 *,*::before,*::after{box-sizing:border-box}
 html{background:var(--bg-c)}
+@media (prefers-reduced-motion: no-preference){html{scroll-behavior:smooth}}
 body{margin:0;font-family:var(--ui);font-size:16px;line-height:1.55;color:var(--ink);background:linear-gradient(180deg,var(--bg-a) 0,var(--bg-b) 55%,var(--bg-c) 100%) fixed}
 body::after{content:"";position:fixed;inset:0 0 45% 0;pointer-events:none;z-index:-1;opacity:var(--stars);transition:opacity .8s;background-image:radial-gradient(1.2px 1.2px at 12% 18%,#fff 50%,transparent 51%),radial-gradient(1px 1px at 27% 8%,#fff 50%,transparent 51%),radial-gradient(1.4px 1.4px at 41% 26%,#fff 50%,transparent 51%),radial-gradient(1px 1px at 58% 12%,#fff 50%,transparent 51%),radial-gradient(1.3px 1.3px at 73% 22%,#fff 50%,transparent 51%),radial-gradient(1px 1px at 86% 6%,#fff 50%,transparent 51%),radial-gradient(1.1px 1.1px at 93% 30%,#fff 50%,transparent 51%),radial-gradient(1px 1px at 5% 38%,#fff 50%,transparent 51%),radial-gradient(1.2px 1.2px at 35% 44%,#fff 50%,transparent 51%),radial-gradient(1px 1px at 66% 40%,#fff 50%,transparent 51%)}
 ::selection{background:#FFD2A8;color:#0D2340}
