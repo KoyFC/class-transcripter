@@ -7,6 +7,7 @@ Si cambia el panel `hub/mis-clases.html`, sube su `VERSION_PANEL` y cuenta lo nu
 ## Sin publicar
 
 ### Web
+- Desplazamiento suave al navegar entre secciones, respetando la preferencia de movimiento reducido.
 - Mejora del contraste del texto sobre el cielo dinámico durante el amanecer, el atardecer y la noche.
 
 ### Transcripción
